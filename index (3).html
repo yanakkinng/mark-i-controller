@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1119">
+<title>MARK I | Drive Control</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1119;--panel:#172232;--line:#34465b;--text:#edf4fb;--sub:#b0c1d0;--accent:#f4b363;--red:#e65d64;--green:#8be0b0}
+*{box-sizing:border-box}
+html{overscroll-behavior:none}
+body{margin:0;background:radial-gradient(ellipse at top,#1d3445 0,#0b1119 55%);font-family:system-ui,"Noto Sans JP",sans-serif;color:var(--text)}
+main{max-width:710px;margin:auto;padding:18px 14px 80px}
+header,.head,.spread,.actions,.presets{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:18px;align-items:flex-start}
+.eyebrow{color:var(--accent);font-size:11px;letter-spacing:.18em;font-weight:800}
+h1{font-size:clamp(26px,6vw,35px);letter-spacing:.04em;margin:4px 0 0}
+h1 em{color:var(--accent);font-style:normal}
+h2{font-size:17px;margin:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:17px;padding:17px;margin:12px 0;box-shadow:0 12px 27px #0002}
+.status{border-radius:30px;border:1px solid #637387;background:#243246;padding:8px 11px;font-size:12px;white-space:nowrap}
+.status.connected{border-color:#41886a;color:var(--green)}
+.status.demo{border-color:#ad8241;color:#ffdc9a}
+.small{color:var(--sub);font-size:12px;line-height:1.6}
+.actions{justify-content:flex-start;flex-wrap:wrap;margin:15px 0 8px}
+button{border:1px solid #607a92;border-radius:12px;background:#29435c;color:var(--text);font:inherit;font-weight:650;padding:12px 15px;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button.main{background:#216653;border-color:#3e9b7d}
+button.ghost{background:#233346}
+button.emergency{background:#b23c49;border-color:#f5737a;color:white}
+.slab{background:#223247;border-radius:13px;padding:13px;margin:14px 0}
+input[type="range"]{width:100%;accent-color:var(--accent);height:34px}
+output{color:#ffddaa;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums}
+.presets{justify-content:flex-start;margin-top:8px}
+.presets button{flex:1;font-size:13px;padding:9px}
+.presets button.selected{border-color:#eeb464;background:#665033}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,76px);gap:9px;max-width:400px;margin:17px auto}
+.pad button{font-size:28px;border-radius:16px;background:#345271;box-shadow:inset 0 -4px 0 #0002}
+.pad button.pressed{background:#568ca9;border-color:#b4d8e4;transform:translateY(1px)}
+.pad small{font-size:12px;display:block;margin-top:1px;font-weight:500}
+.pad .forward{grid-column:2;grid-row:1}
+.pad .left{grid-column:1;grid-row:2}
+.pad .stop{grid-column:2;grid-row:2;background:#ad3b48}
+.pad .right{grid-column:3;grid-row:2}
+.pad .backward{grid-column:2;grid-row:3}
+.telemetry{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.tag{border-radius:7px;background:#24374b;padding:5px 9px;font-size:12px;color:#c8d9e9}
+details summary{cursor:pointer;font-weight:650}
+pre{white-space:pre-wrap;word-break:break-all;max-height:170px;overflow:auto;background:#0b1725;border-radius:10px;padding:12px;font:12px/1.6 ui-monospace,monospace}
+footer{text-align:center;color:var(--sub);font-size:11px;line-height:1.6}
+@media (max-width:420px){.panel{padding:14px}.pad{grid-template-rows:repeat(3,72px)}button{padding:11px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">MICRO:BIT / DF-DRIVER</div><h1>MARK I <em>DRIVE</em></h1></div><span id="status" class="status">未接続</span></header>
+<section class="panel">
+<div class="head"><h2>接続</h2><span id="deviceName" class="small">micro:bit</span></div>
+<div class="actions"><button id="connect" class="main">Bluetooth接続</button><button id="disconnect" class="ghost" disabled>切断</button><button id="demo" class="ghost">デモ</button></div>
+<p class="small">AndroidのChromeからHTTPSで開いて接続。デモは実機へ命令を送信しません。</p>
+</section>
+<section class="panel">
+<div class="head"><h2>走行コントローラー</h2><span class="tag">M1 左履帯 / M2 右履帯</span></div>
+<div class="slab"><div class="spread"><label for="speed">モーター出力</label><output id="speedValue">25%</output></div>
+<input id="speed" type="range" min="10" max="100" step="5" value="25" aria-label="モーター出力">
+<div class="presets"><button data-speed="25" class="selected">低速 25%</button><button data-speed="50">中速 50%</button><button data-speed="75">高速 75%</button></div>
+</div>
+<div class="pad" aria-label="走行操作">
+<button data-drive="F" class="forward">↑<small>前進</small></button>
+<button data-drive="L" class="left">←<small>左旋回</small></button>
+<button id="stop" class="stop emergency">■<small>停止</small></button>
+<button data-drive="R" class="right">→<small>右旋回</small></button>
+<button data-drive="B" class="backward">↓<small>後退</small></button>
+</div>
+<div class="telemetry"><span class="tag">操作: <strong id="mode">停止</strong></span><span class="tag">指を離すと停止</span><span class="tag">通信間隔: 約200ms</span></div>
+<p class="small">※ 左右キーは超信地旋回。押している間だけ走行し、画面を離れた場合も停止命令を送ります。車体用MakeCodeの800ms通信途絶停止が必要です。</p>
+</section>
+<section class="panel"><details><summary>通信ログを見る</summary><div class="actions"><button class="ghost" id="clearLog">ログ消去</button></div><pre id="log">待機中</pre><p class="small">送信形式: V,F,25 / V,B,25 / V,L,25 / V,R,25 / V,STOP。各命令の末尾に改行が付きます。</p></details></section>
+<footer>MARK I / Drive Control v3.0<br>アーム機能は未搭載。初回は履帯を浮かせて低速で確認してください。</footer>
+</main>
+<script>
+"use strict";
+const UART_SERVICE="6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const UART_NOTIFY="6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const UART_WRITE="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const $=id=>document.getElementById(id);
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+let device=null,writeChar=null,notifyChar=null,demo=false;
+let current=null,holdTimer=null,queue=[],writing=false,session=0;
+function connected(){return !!(device&&device.gatt&&device.gatt.connected&&writeChar)}
+function log(msg){$("log").textContent=(new Date().toLocaleTimeString()+" "+msg+"\n"+$("log").textContent).slice(0,3500)}
+function refresh(){
+ const live=connected();$("status").textContent=live?"接続済み":demo?"デモ":"未接続";
+ $("status").className="status"+(live?" connected":demo?" demo":"");
+ $("connect").disabled=live;$("disconnect").disabled=!live;
+ $("deviceName").textContent=live?(device.name||"micro:bit"):demo?"シミュレーション":"micro:bit";
+}
+async function processQueue(){
+ if(writing)return;writing=true;
+ const epoch=session;
+ try{
+  while(queue.length&&connected()&&epoch===session){
+   const command=queue.shift();
+   try{
+    const data=encoder.encode(command+"\n");
+    if(typeof writeChar.writeValueWithResponse==="function")await writeChar.writeValueWithResponse(data);
+    else await writeChar.writeValue(data);
+    if(command==="V,STOP")log("TX "+command);
+   }catch(error){
+    log("送信失敗: "+error.message);
+    queue=[];stopHold();break;
+   }
+  }
+ }finally{
+  writing=false;
+  if(queue.length&&connected()&&epoch===session)processQueue();
+ }
+}
+function send(cmd){
+ if(demo){if(cmd==="V,STOP")log("DEMO "+cmd);return}
+ if(!connected())return;
+ // 動作中の古い走行指令を破棄。STOPを優先して積み直す。
+ queue=queue.filter(x=>!x.startsWith("V,"));
+ if(cmd==="V,STOP")queue.unshift(cmd);else queue.push(cmd);
+ processQueue();
+}
+function stopHold(){
+ const wasActive=current!==null;
+ if(holdTimer!==null){clearInterval(holdTimer);holdTimer=null}
+ current=null;document.querySelectorAll("[data-drive]").forEach(b=>b.classList.remove("pressed"));
+ $("mode").textContent="停止";
+ if(wasActive)send("V,STOP");
+}
+function stopAll(){stopHold();send("V,STOP")}
+function start(dir,button){
+ if(!connected()&&!demo){log("先にBluetooth接続またはデモを選んでください");return}
+ if(current===dir)return;
+ stopHold();
+ current=dir;
+ const names={F:"前進",B:"後退",L:"左旋回",R:"右旋回"};
+ $("mode").textContent=names[dir];button.classList.add("pressed");
+ send("V,"+dir+","+$("speed").value);
+ holdTimer=setInterval(()=>{if(current)send("V,"+current+","+$("speed").value)},200);
+}
+function linkReset(){
+ ++session;stopHold();writeChar=null;notifyChar=null;queue=[];refresh();
+}
+async function connect(){
+ if(!window.isSecureContext||!navigator.bluetooth){log("HTTPSおよびWeb Bluetooth対応Chromeが必要です");return}
+ try{
+  demo=false;refresh();
+  const chosen=await navigator.bluetooth.requestDevice({
+   filters:[{namePrefix:"BBC micro:bit"},{namePrefix:"micro:bit"}],
+   optionalServices:[UART_SERVICE]
+  });
+  device=chosen;const epoch=++session;
+  chosen.addEventListener("gattserverdisconnected",()=>{if(epoch===session){log("Bluetooth切断");linkReset()}});
+  const server=await chosen.gatt.connect();
+  const service=await server.getPrimaryService(UART_SERVICE);
+  writeChar=await service.getCharacteristic(UART_WRITE);
+  notifyChar=await service.getCharacteristic(UART_NOTIFY);
+  await notifyChar.startNotifications();
+  notifyChar.addEventListener("characteristicvaluechanged",e=>log("RX "+decoder.decode(e.target.value).trim()));
+  refresh();log("Bluetooth接続成功");send("V,STOP");
+ }catch(error){log("Bluetooth接続失敗: "+error.message);linkReset()}
+}
+$("connect").addEventListener("click",connect);
+$("disconnect").addEventListener("click",async()=>{
+ stopAll();
+ // 書き込み中の場合にもモータ側タイムアウトが有効であることを前提とする。
+ if(connected())device.gatt.disconnect();
+ linkReset();
+});
+$("demo").addEventListener("click",()=>{
+ if(connected()){log("先に切断してください");return}
+ stopHold();demo=!demo;log(demo?"デモ開始":"デモ終了");refresh();
+});
+$("speed").addEventListener("input",()=>{
+ $("speedValue").textContent=$("speed").value+"%";
+ document.querySelectorAll("[data-speed]").forEach(b=>b.classList.toggle("selected",b.dataset.speed===$("speed").value));
+});
+document.querySelectorAll("[data-speed]").forEach(b=>b.addEventListener("click",()=>{
+ $("speed").value=b.dataset.speed;
+ $("speed").dispatchEvent(new Event("input"));
+}));
+document.querySelectorAll("[data-drive]").forEach(b=>{
+ b.addEventListener("pointerdown",e=>{
+  if(e.button!==undefined&&e.button!==0)return;
+  e.preventDefault();
+  try{b.setPointerCapture(e.pointerId)}catch(_){}
+  start(b.dataset.drive,b);
+ });
+ b.addEventListener("pointerup",stopHold);
+ b.addEventListener("pointercancel",stopHold);
+ b.addEventListener("lostpointercapture",stopHold);
+});
+$("stop").addEventListener("click",stopAll);
+window.addEventListener("blur",stopHold);
+window.addEventListener("pagehide",stopHold);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopHold()});
+$("clearLog").addEventListener("click",()=>$("log").textContent="");
+refresh();
+</script>
+</body>
+</html>
