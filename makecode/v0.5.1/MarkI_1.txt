@@ -1,0 +1,98 @@
+const ENABLE_MANUAL = false
+const ENABLE_AUTO = false
+const ALLOW_NO_FRONT_ECHO = false
+const CAL_SPEED = 20
+const CAL_LEFT_MS = 650, CAL_RIGHT_MS = 650
+const DRIVE_PWM = 90, PIVOT_PWM = 80
+const SERVO_CENTER = 90, SERVO_SIGN = 1, SERVO_WAIT = 220
+const F_TRIG = DigitalPin.P1, F_ECHO = DigitalPin.P2
+const L_TRIG = DigitalPin.P8, L_ECHO = DigitalPin.P16
+const B_TRIG = DigitalPin.P12, B_ECHO = DigitalPin.P14
+const SERVO_PIN = AnalogPin.P13
+const C_PI = Math.PI / 180
+const C_FRONT = 8, C_SIDE = 7, C_REAR = 8, C_TARGET = 20
+const KEEP_MS = 800, ACK_MS = 2500
+function cap(v:number,a:number,b:number):number { return Math.max(a,Math.min(b,v)) }
+function good(v:number):boolean { return v>=2 && v<=65 }
+function angleDiff(v:number):number { return ((v+180)%360+360)%360-180 }
+class Outline {
+    x: number
+    y: number
+    h: number
+    net: number
+    yaw: number
+    obsYaw: number
+    travel: number
+    speed: number
+    corrections: number
+    mode: string
+    reason: string
+    action: number
+    amount: number
+    prevF: number
+    prevB: number
+    gap: number
+    gapOffset: number
+    seek: number
+    wallL: number
+    wallH: number
+    wallSum: number
+    wallN: number
+    lineH: number[]
+    lineD: number[]
+    cornersX: number[]
+    cornersY: number[]
+    anchorL: number
+    anchorB: number
+    anchorF: number
+    steps: number
+    alignCount: number
+    unknown: number
+    constructor() {
+        this.x = 0
+        this.y = 0
+        this.h = 0
+        this.net = 0
+        this.yaw = 0
+        this.obsYaw = 0
+        this.travel = 0
+        this.speed = 20
+        this.corrections = 0
+        this.mode = "START"
+        this.reason = ""
+        this.action = 0
+        this.amount = 0
+        this.prevF = -1
+        this.prevB = -1
+        this.gap = 0
+        this.gapOffset = 0
+        this.seek = 0
+        this.wallL = -1
+        this.wallH = 0
+        this.wallSum = 0
+        this.wallN = 0
+        this.lineH = []
+        this.lineD = []
+        this.cornersX = []
+        this.cornersY = []
+        this.anchorL = 0
+        this.anchorB = 0
+        this.anchorF = -1
+        this.steps = 0
+        this.alignCount = 0
+        this.unknown = 0
+    }
+    stop(s:string){this.mode="STOP";this.reason=s;this.action=0;this.amount=0}
+    turn(a:number,major:boolean){this.action=2;this.amount=a;this.alignCount++;if(major){this.h+=a;this.net-=a/90;this.alignCount=0;this.wallL=-1;this.wallN=0;this.wallSum=0;this.yaw=this.h}}
+    move(cm:number){this.action=1;this.amount=cm/this.speed;this.alignCount=0}
+    saveWall(){if(this.wallN>0){this.lineH.push(this.wallH);this.lineD.push(this.wallSum/this.wallN)}}
+    wallPoint(l:number){let h=this.h*C_PI;let d=-this.x*Math.sin(h)+this.y*Math.cos(h)+l+C_SIDE;
+        if(this.wallN==0){this.wallH=this.h;this.wallSum=d;this.wallN=1}else if(Math.abs(d-this.wallSum/this.wallN)<18){this.wallSum+=d;this.wallN++}}
+    outline(){this.cornersX=[];this.cornersY=[];let n=this.lineH.length;if(n<4)return
+        for(let i=0;i<n;i++){let j=(i+1)%n;let a=this.lineH[i]*C_PI,b=this.lineH[j]*C_PI;let ax=-Math.sin(a),ay=Math.cos(a),bx=-Math.sin(b),by=Math.cos(b),det=ax*by-ay*bx;if(Math.abs(det)<0.5)return;this.cornersX.push((this.lineD[i]*by-ay*this.lineD[j])/det);this.cornersY.push((ax*this.lineD[j]-this.lineD[i]*bx)/det)}}
+    wallAngle(l:number,d:number):number {
+        if(!good(l)||!good(d))return 999
+        let dx=C_FRONT+d*0.5,dy=d*Math.sqrt(3)/2-(l+C_SIDE)
+        if(dx<12||Math.abs(dy)>dx*0.5)return 999
+        return Math.atan2(dy,dx)/C_PI
+    }
