@@ -1,0 +1,320 @@
+const ENABLE_MANUAL = false
+const ENABLE_AUTO = false
+const ALLOW_NO_FRONT_ECHO = false
+const CAL_SPEED = 20
+const CAL_LEFT_MS = 650, CAL_RIGHT_MS = 650
+const DRIVE_PWM = 90, PIVOT_PWM = 80
+const SERVO_CENTER = 90, SERVO_SIGN = 1, SERVO_WAIT = 220
+const F_TRIG = DigitalPin.P1, F_ECHO = DigitalPin.P2
+const L_TRIG = DigitalPin.P8, L_ECHO = DigitalPin.P16
+const B_TRIG = DigitalPin.P12, B_ECHO = DigitalPin.P14
+const SERVO_PIN = AnalogPin.P13
+const C_PI = Math.PI / 180
+const C_FRONT = 8, C_SIDE = 7, C_REAR = 8, C_TARGET = 20
+const KEEP_MS = 800, ACK_MS = 2500
+function cap(v:number,a:number,b:number):number { return Math.max(a,Math.min(b,v)) }
+function good(v:number):boolean { return v>=2 && v<=65 }
+function angleDiff(v:number):number { return ((v+180)%360+360)%360-180 }
+class Outline {
+    x: number
+    y: number
+    h: number
+    net: number
+    yaw: number
+    obsYaw: number
+    travel: number
+    speed: number
+    corrections: number
+    mode: string
+    reason: string
+    action: number
+    amount: number
+    prevF: number
+    prevB: number
+    gap: number
+    gapOffset: number
+    seek: number
+    wallL: number
+    wallH: number
+    wallSum: number
+    wallN: number
+    lineH: number[]
+    lineD: number[]
+    cornersX: number[]
+    cornersY: number[]
+    anchorL: number
+    anchorB: number
+    anchorF: number
+    steps: number
+    alignCount: number
+    unknown: number
+    constructor() {
+        this.x = 0
+        this.y = 0
+        this.h = 0
+        this.net = 0
+        this.yaw = 0
+        this.obsYaw = 0
+        this.travel = 0
+        this.speed = 20
+        this.corrections = 0
+        this.mode = "START"
+        this.reason = ""
+        this.action = 0
+        this.amount = 0
+        this.prevF = -1
+        this.prevB = -1
+        this.gap = 0
+        this.gapOffset = 0
+        this.seek = 0
+        this.wallL = -1
+        this.wallH = 0
+        this.wallSum = 0
+        this.wallN = 0
+        this.lineH = []
+        this.lineD = []
+        this.cornersX = []
+        this.cornersY = []
+        this.anchorL = 0
+        this.anchorB = 0
+        this.anchorF = -1
+        this.steps = 0
+        this.alignCount = 0
+        this.unknown = 0
+    }
+    stop(s:string){this.mode="STOP";this.reason=s;this.action=0;this.amount=0}
+    turn(a:number,major:boolean){this.action=2;this.amount=a;this.alignCount++;if(major){this.h+=a;this.net-=a/90;this.alignCount=0;this.wallL=-1;this.wallN=0;this.wallSum=0;this.yaw=this.h}}
+    move(cm:number){this.action=1;this.amount=cm/this.speed;this.alignCount=0}
+    saveWall(){if(this.wallN>0){this.lineH.push(this.wallH);this.lineD.push(this.wallSum/this.wallN)}}
+    wallPoint(l:number){let h=this.h*C_PI;let d=-this.x*Math.sin(h)+this.y*Math.cos(h)+l+C_SIDE;
+        if(this.wallN==0){this.wallH=this.h;this.wallSum=d;this.wallN=1}else if(Math.abs(d-this.wallSum/this.wallN)<18){this.wallSum+=d;this.wallN++}}
+    outline(){this.cornersX=[];this.cornersY=[];let n=this.lineH.length;if(n<4)return
+        for(let i=0;i<n;i++){let j=(i+1)%n;let a=this.lineH[i]*C_PI,b=this.lineH[j]*C_PI;let ax=-Math.sin(a),ay=Math.cos(a),bx=-Math.sin(b),by=Math.cos(b),det=ax*by-ay*bx;if(Math.abs(det)<0.5)return;this.cornersX.push((this.lineD[i]*by-ay*this.lineD[j])/det);this.cornersY.push((ax*this.lineD[j]-this.lineD[i]*bx)/det)}}
+    wallAngle(l:number,d:number):number {
+        if(!good(l)||!good(d))return 999
+        let dx=C_FRONT+d*0.5,dy=d*Math.sqrt(3)/2-(l+C_SIDE)
+        if(dx<12||Math.abs(dy)>dx*0.5)return 999
+        return Math.atan2(dy,dx)/C_PI
+    }
+    step(f:number,l:number,b:number,d:number,r:number,dt:number){
+        if(this.mode=="STOP")return
+        this.steps++;if(this.steps>900){this.stop("STEP_LIMIT");return}
+        if(this.action==1){let pred=this.speed*dt,df=-999,db=-999
+            if(good(f)&&good(this.prevF))df=this.prevF-f
+            if(good(b)&&good(this.prevB))db=b-this.prevB
+            let vf=df>=-1.5&&Math.abs(df-pred)<Math.max(4,pred*0.65),vb=db>=-1.5&&Math.abs(db-pred)<Math.max(4,pred*0.65)
+            let dist=pred
+            if(vf&&vb&&Math.abs(df-db)<=3){dist=(df+db)/2;this.corrections++}
+            else if(vf&&!vb){dist=df;this.corrections++}else if(vb&&!vf){dist=db;this.corrections++}
+            if((vf!=vb||vf&&vb&&Math.abs(df-db)<=3)&&dt>0.2&&dist>3){this.speed=cap(this.speed*0.8+dist/dt*0.2,10,30)}
+            dist=Math.max(0,dist);this.x+=dist*Math.cos(this.yaw*C_PI);this.y+=dist*Math.sin(this.yaw*C_PI);this.travel+=dist
+            if(this.mode=="GAP")this.gap+=dist
+            if(this.mode=="SEEK")this.seek+=dist
+        }else if(this.action==2){this.yaw+=this.amount; if(this.mode=="AFTER_TURN"||this.mode=="SEEK")this.yaw=this.h}
+        this.obsYaw=this.yaw;this.action=0;this.prevF=f;this.prevB=b
+        if(good(f)&&f<5||good(l)&&l<4||good(b)&&b<4||good(d)&&d<12||good(r)&&r<13){this.stop("HARD_STOP");return}
+        if(this.mode=="START"){
+            if(!good(l)||Math.abs(l-C_TARGET)>7||!good(b)||b<12||b>30){this.stop("START_CORNER_REQUIRED");return}
+            this.anchorL=l;this.anchorB=b;this.anchorF=f;this.mode="FOLLOW"
+        }
+        if(this.mode=="AFTER_TURN"){
+            if(!good(l)||l>40){this.stop("TURN_WALL_MISSING");return}
+            this.mode="FOLLOW"
+            let fp=good(f)&&good(this.anchorF)?Math.abs(f-this.anchorF)<12:!good(f)&&!good(this.anchorF)
+            if(this.net==4&&Math.abs(angleDiff(this.h))<1&&this.travel>100&&Math.sqrt(this.x*this.x+this.y*this.y)<Math.max(25,Math.min(65,this.travel*0.10))&&Math.abs(l-this.anchorL)<9&&good(b)&&Math.abs(b-this.anchorB)<12&&fp){this.outline();this.stop("RETURN_CANDIDATE");return}
+        }
+        if(this.mode=="SEEK"){
+            if(good(l)&&l<=38){this.mode="FOLLOW"}
+            else if(this.seek>=40||good(f)&&f<=19){this.stop("REACQUIRE_FAILED");return}
+            else {this.move(5);return}
+        }
+        if(this.mode=="GAP"){
+            if(good(f)&&f<12){this.stop("GAP_BLOCKED");return}
+            if(good(l)&&l<this.wallL+12){this.mode="FOLLOW";this.gap=0}
+            else if(this.gap>=this.gapOffset){this.saveWall();this.mode="SEEK";this.seek=0;this.turn(90,true);return}
+            else {this.move(Math.min(5,this.gapOffset-this.gap));return}
+        }
+        if(this.wallL>=0&&(!good(l)||l>this.wallL+15)){
+            if(good(f)&&f<18){this.stop("AMBIGUOUS_CORNER");return}
+            this.mode="GAP";this.gap=0;this.gapOffset=22;this.move(5);return
+        }
+        if(!good(l)){this.stop("LEFT_WALL_LOST");return}
+        let a=this.wallAngle(l,d)
+        if(a!=999){this.yaw=this.h-a;this.obsYaw=this.yaw}
+        this.wallPoint(l);this.wallL=l
+        if(good(f)&&f<=19){this.saveWall();this.mode="AFTER_TURN";this.turn(-90,true);return}
+        if(a!=999&&this.alignCount<2){let fix=cap(a+cap((l-C_TARGET)*1.1,-9,9),-12,12);if(Math.abs(fix)>4){this.turn(fix,false);return}}
+        this.move(good(f)?cap(f-19,3,10):10)
+    }
+}
+let bot = new Outline()
+let connected=false, active=false, manual=false, latched=false, executing=false
+let lastKeep=0, lastManual=0, started=0, elapsedMove=0
+let runId=0, pendingRun=0, seq=0, acked=0, obsCount=0, cornerCount=0
+let waitingSeq=0, ackReceived=false, waitingDone=false, doneReceived=false
+let notice="", tone=0, sounding=false, hello=false
+function motorDrive(l:number,r:number){
+    if(l==0)motor.motorStop(motor.Motors.M1);else motor.MotorRun(motor.Motors.M1,l>0?motor.Dir.CW:motor.Dir.CCW,Math.abs(l))
+    if(r==0)motor.motorStop(motor.Motors.M2);else motor.MotorRun(motor.Motors.M2,r>0?motor.Dir.CCW:motor.Dir.CW,Math.abs(r))
+}
+function alertTone(n:number){if(n>=3 || tone==0)tone=n}
+function playNotice(n:number){
+    if(n==1)music.playTone(660,120)
+    else if(n==2){music.playTone(880,90);basic.pause(80);music.playTone(880,90)}
+    else if(n==3){music.playTone(523,160);basic.pause(55);music.playTone(659,160);basic.pause(55);music.playTone(880,350)}
+    else if(n==4){for(let i=0;i<3;i++){music.playTone(740,180);basic.pause(120)}}
+    else if(n==5){music.playTone(880,100);basic.pause(80);music.playTone(440,400);basic.pause(80);music.playTone(880,100)}
+    else if(n==6){music.playTone(220,300);basic.pause(160);music.playTone(220,300)}
+}
+function abortRun(why:string,lock:boolean){
+    let wasActive=active||manual||pendingRun!=0
+    let quietManual=manual&&!active&&why=="USER"
+    active=false;manual=false;pendingRun=0;waitingSeq=0;waitingDone=false
+    motorDrive(0,0)
+    if(lock)latched=true
+    bot.stop(why)
+    if(wasActive&&!quietManual){notice="ERR,"+runId+","+why+","+acked;alertTone(why=="LINK"?4:why=="DATA"?5:6)}
+}
+function check():boolean{
+    if(!active)return false
+    if(!connected||input.runningTime()-lastKeep>KEEP_MS){abortRun("LINK",true);return false}
+    if(input.runningTime()-started>900000){abortRun("TIME_LIMIT",true);return false}
+    return true
+}
+function waitChecked(ms:number):boolean{
+    let end=input.runningTime()+ms
+    while(input.runningTime()<end){if(!check())return false;basic.pause(Math.max(0,Math.min(10,end-input.runningTime())))}
+    return check()
+}
+function sendLine(s:string,requireActive:boolean):boolean{
+    let line=s+"\n"
+    for(let i=0;i<line.length;i+=20){
+        if(!connected||requireActive&&!check())return false
+        bluetooth.uartWriteString(line.substr(i,20));basic.pause(10)
+    }
+    return connected&&(!requireActive||check())
+}
+function deliver(s:string):boolean{
+    waitingSeq=seq;ackReceived=false
+    if(!sendLine(s,true))return false
+    let deadline=input.runningTime()+ACK_MS
+    while(!ackReceived&&input.runningTime()<deadline){if(!waitChecked(10))return false}
+    if(!check())return false
+    if(!ackReceived){abortRun("DATA",true);return false}
+    acked=seq;waitingSeq=0;return true
+}
+function ping(t:DigitalPin,e:DigitalPin):number{
+    pins.digitalWritePin(t,0);control.waitMicros(3);pins.digitalWritePin(t,1);control.waitMicros(10);pins.digitalWritePin(t,0)
+    let us=pins.pulseIn(e,PulseValue.High,25000),cm=us/58
+    return us==0||cm<2||cm>65?-1:cm
+}
+function medianPing(trigPin: DigitalPin, echoPin: DigitalPin): number {
+    let samples: number[] = []
+    for (let i = 0; i < 3; i++) {
+        if (!check()) return -1
+        let value = ping(trigPin, echoPin)
+        if (value >= 0) samples.push(value)
+        if (!waitChecked(70)) return -1
+    }
+    if (samples.length < 2) return -1
+    if (samples.length == 2) {
+        return (samples[0] + samples[1]) / 2
+    }
+    return samples[0] + samples[1] + samples[2]
+        - Math.max(samples[0], Math.max(samples[1], samples[2]))
+        - Math.min(samples[0], Math.min(samples[1], samples[2]))
+}
+function pointServo(a:number):boolean{if(!check())return false;pins.servoWritePin(SERVO_PIN,SERVO_CENTER+SERVO_SIGN*a);return waitChecked(SERVO_WAIT)}
+function finish(why:string){
+    motorDrive(0,0)
+    for(let i=0;i<bot.cornersX.length;i++){
+        seq++;cornerCount++
+        if(!deliver("P,"+runId+","+seq+","+i+","+Math.round(bot.cornersX[i]*10)+","+Math.round(bot.cornersY[i]*10)))return
+    }
+    waitingDone=true;doneReceived=false
+    if(!sendLine("END,"+runId+","+why+","+seq+","+obsCount+","+cornerCount,true))return
+    let deadline=input.runningTime()+ACK_MS
+    while(!doneReceived&&input.runningTime()<deadline){if(!waitChecked(10))return}
+    if(!check())return
+    if(!doneReceived){abortRun("DATA",true);return}
+    active=false;waitingDone=false;latched=why!="RETURN_CANDIDATE"
+    motorDrive(0,0)
+    alertTone(why=="RETURN_CANDIDATE"?3:6)
+    sendLine("OK,"+runId+","+why,false)
+}
+function execute(){
+    if(!check()||!pointServo(0))return
+    let f=medianPing(F_TRIG,F_ECHO),l=medianPing(L_TRIG,L_ECHO),b=medianPing(B_TRIG,B_ECHO)
+    if(!pointServo(60))return
+    let d=medianPing(F_TRIG,F_ECHO)
+    if(!pointServo(-60))return
+    let r=medianPing(F_TRIG,F_ECHO)
+    if(!pointServo(0)||!check())return
+    bot.step(f,l,b,d,r,elapsedMove);elapsedMove=0
+    if(bot.action==1&&!ALLOW_NO_FRONT_ECHO&&!good(f))bot.stop("FRONT_UNKNOWN")
+    seq++;obsCount++
+    if(!deliver("O,"+runId+","+seq+","+bot.steps+","+Math.round(bot.x*10)+","+Math.round(bot.y*10)+","+Math.round(bot.obsYaw)+","+Math.round(f*10)+","+Math.round(l*10)+","+Math.round(b*10)+","+Math.round(d*10)+","+Math.round(r*10)+","+bot.mode+","+Math.round(bot.speed*10)+","+bot.corrections))return
+    if(!check())return
+    if(bot.action==0){finish(bot.reason);return}
+    if(bot.action==1){let ms=Math.round(bot.amount*1000),t=input.runningTime();motorDrive(DRIVE_PWM,DRIVE_PWM);let ok=waitChecked(ms);motorDrive(0,0);if(ok)elapsedMove=(input.runningTime()-t)/1000}
+    else if(bot.action==2){let a=bot.amount,ms=Math.round(Math.abs(a)/90*(a>0?CAL_LEFT_MS:CAL_RIGHT_MS));motorDrive(a>0?-PIVOT_PWM:PIVOT_PWM,a>0?PIVOT_PWM:-PIVOT_PWM);waitChecked(ms);motorDrive(0,0)}
+}
+function command(s:string){
+    let p=s.split(",")
+    if(p[0]!="V")return
+    if(s=="V,ESTOP"){abortRun("ESTOP",true);return}
+    if(s=="V,STOP"){abortRun("USER",false);return}
+    if(!connected)return
+    if(s=="V,HELLO"){hello=true;return}
+    if(s=="V,RESET"&&!active&&!manual&&!executing){latched=false;hello=true;return}
+    if(p.length==3&&p[1]=="KEEP"&&parseInt(p[2])==runId&&active){lastKeep=input.runningTime();return}
+    if(p.length==4&&p[1]=="ACK"&&active&&parseInt(p[2])==runId&&parseInt(p[3])==waitingSeq&&waitingSeq>0){ackReceived=true;return}
+    if(p.length==4&&p[1]=="DONE"&&active&&waitingDone&&parseInt(p[2])==runId&&parseInt(p[3])==seq){doneReceived=true;return}
+    if(p.length==3&&p[1]=="NACK"&&active&&parseInt(p[2])==runId){abortRun("DATA",true);return}
+    if(p.length==3&&p[1]=="AUTO"&&!active&&!manual&&!executing&&pendingRun==0){
+        let id=parseInt(p[2]);if(id<100000||id>999999||!(id>=100000))return
+        if(latched||!ENABLE_AUTO){notice="ERR,"+id+",AUTO_LOCK,0";return}
+        pendingRun=id;runId=id;acked=0;lastKeep=input.runningTime();return
+    }
+    if(p.length!=3||active||pendingRun!=0||latched||executing||sounding)return
+    if(p[1]!="F"&&p[1]!="B"&&p[1]!="L"&&p[1]!="R")return
+    if(!ENABLE_MANUAL){notice="ERR,0,MANUAL_LOCK,0";return}
+    let v=parseInt(p[2]);if(!(v>=1&&v<=100))return
+    v=Math.min(v,90);lastManual=input.runningTime();manual=true;runId=0;acked=0
+    if(p[1]=="F")motorDrive(v,v)
+    else if(p[1]=="B")motorDrive(-v,-v)
+    else if(p[1]=="L")motorDrive(-v,v)
+    else motorDrive(v,-v)
+}
+motorDrive(0,0)
+pins.digitalWritePin(F_TRIG,0);pins.digitalWritePin(L_TRIG,0);pins.digitalWritePin(B_TRIG,0)
+pins.servoWritePin(SERVO_PIN,SERVO_CENTER)
+music.setBuiltInSpeakerEnabled(true)
+bluetooth.startUartService()
+bluetooth.onBluetoothConnected(function(){connected=true;motorDrive(0,0);hello=true;alertTone(2)})
+bluetooth.onBluetoothDisconnected(function(){connected=false;let moving=active||manual||pendingRun!=0;abortRun("LINK",true);if(!moving)alertTone(4);hello=false})
+bluetooth.onUartDataReceived(serial.delimiters(Delimiters.NewLine),function(){command(bluetooth.uartReadUntil(serial.delimiters(Delimiters.NewLine)).trim())})
+input.onButtonPressed(Button.A,function(){abortRun("BUTTON",true)})
+input.onButtonPressed(Button.B,function(){if(!active&&!manual&&!executing)latched=false})
+basic.forever(function(){
+    if(active)check()
+    if(manual&&(!connected||input.runningTime()-lastManual>KEEP_MS))abortRun("LINK",true)
+    basic.pause(20)
+})
+basic.forever(function(){
+    if(!active&&!manual&&tone!=0){let n=tone;tone=0;sounding=true;playNotice(n);sounding=false}
+    basic.pause(20)
+})
+basic.forever(function(){
+    if(connected&&hello&&!active){hello=false;sendLine("HELLO,OUTLINE05,"+(ENABLE_AUTO?1:0)+","+(ENABLE_MANUAL?1:0)+","+(latched?1:0),false)}
+    if(connected&&notice!=""&&!active){let msg=notice;notice="";sendLine("",false);sendLine(msg,false)}
+    if(pendingRun!=0&&!active&&!latched&&connected&&!sounding&&tone==0){
+        runId=pendingRun;pendingRun=0;bot=new Outline();bot.speed=CAL_SPEED
+        seq=0;acked=0;obsCount=0;cornerCount=0;elapsedMove=0;started=input.runningTime();lastKeep=started;active=true;executing=true
+        music.playTone(660,120)
+        if(check())sendLine("BEGIN,"+runId+",OUTLINE05",true)
+        executing=false
+    }
+    if(active && !manual && !executing){executing=true;execute();executing=false}
+    basic.pause(10)
+})
