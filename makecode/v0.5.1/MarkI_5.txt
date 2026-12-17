@@ -1,0 +1,59 @@
+function command(s:string){
+    let p=s.split(",")
+    if(p[0]!="V")return
+    if(s=="V,ESTOP"){abortRun("ESTOP",true);return}
+    if(s=="V,STOP"){abortRun("USER",false);return}
+    if(!connected)return
+    if(s=="V,HELLO"){hello=true;return}
+    if(s=="V,RESET"&&!active&&!manual&&!executing){latched=false;hello=true;return}
+    if(p.length==3&&p[1]=="KEEP"&&parseInt(p[2])==runId&&active){lastKeep=input.runningTime();return}
+    if(p.length==4&&p[1]=="ACK"&&active&&parseInt(p[2])==runId&&parseInt(p[3])==waitingSeq&&waitingSeq>0){ackReceived=true;return}
+    if(p.length==4&&p[1]=="DONE"&&active&&waitingDone&&parseInt(p[2])==runId&&parseInt(p[3])==seq){doneReceived=true;return}
+    if(p.length==3&&p[1]=="NACK"&&active&&parseInt(p[2])==runId){abortRun("DATA",true);return}
+    if(p.length==3&&p[1]=="AUTO"&&!active&&!manual&&!executing&&pendingRun==0){
+        let id=parseInt(p[2]);if(id<100000||id>999999||!(id>=100000))return
+        if(latched||!ENABLE_AUTO){notice="ERR,"+id+",AUTO_LOCK,0";return}
+        pendingRun=id;runId=id;acked=0;lastKeep=input.runningTime();return
+    }
+    if(p.length!=3||active||pendingRun!=0||latched||executing||sounding)return
+    if(p[1]!="F"&&p[1]!="B"&&p[1]!="L"&&p[1]!="R")return
+    if(!ENABLE_MANUAL){notice="ERR,0,MANUAL_LOCK,0";return}
+    let v=parseInt(p[2]);if(!(v>=1&&v<=100))return
+    v=Math.min(v,90);lastManual=input.runningTime();manual=true;runId=0;acked=0
+    if(p[1]=="F")motorDrive(v,v)
+    else if(p[1]=="B")motorDrive(-v,-v)
+    else if(p[1]=="L")motorDrive(-v,v)
+    else motorDrive(v,-v)
+}
+motorDrive(0,0)
+pins.digitalWritePin(F_TRIG,0);pins.digitalWritePin(L_TRIG,0);pins.digitalWritePin(B_TRIG,0)
+pins.servoWritePin(SERVO_PIN,SERVO_CENTER)
+music.setBuiltInSpeakerEnabled(true)
+bluetooth.startUartService()
+bluetooth.onBluetoothConnected(function(){connected=true;motorDrive(0,0);hello=true;alertTone(2)})
+bluetooth.onBluetoothDisconnected(function(){connected=false;let moving=active||manual||pendingRun!=0;abortRun("LINK",true);if(!moving)alertTone(4);hello=false})
+bluetooth.onUartDataReceived(serial.delimiters(Delimiters.NewLine),function(){command(bluetooth.uartReadUntil(serial.delimiters(Delimiters.NewLine)).trim())})
+input.onButtonPressed(Button.A,function(){abortRun("BUTTON",true)})
+input.onButtonPressed(Button.B,function(){if(!active&&!manual&&!executing)latched=false})
+basic.forever(function(){
+    if(active)check()
+    if(manual&&(!connected||input.runningTime()-lastManual>KEEP_MS))abortRun("LINK",true)
+    basic.pause(20)
+})
+basic.forever(function(){
+    if(!active&&!manual&&tone!=0){let n=tone;tone=0;sounding=true;playNotice(n);sounding=false}
+    basic.pause(20)
+})
+basic.forever(function(){
+    if(connected&&hello&&!active){hello=false;sendLine("HELLO,OUTLINE05,"+(ENABLE_AUTO?1:0)+","+(ENABLE_MANUAL?1:0)+","+(latched?1:0),false)}
+    if(connected&&notice!=""&&!active){let msg=notice;notice="";sendLine("",false);sendLine(msg,false)}
+    if(pendingRun!=0&&!active&&!latched&&connected&&!sounding&&tone==0){
+        runId=pendingRun;pendingRun=0;bot=new Outline();bot.speed=CAL_SPEED
+        seq=0;acked=0;obsCount=0;cornerCount=0;elapsedMove=0;started=input.runningTime();lastKeep=started;active=true;executing=true
+        music.playTone(660,120)
+        if(check())sendLine("BEGIN,"+runId+",OUTLINE05",true)
+        executing=false
+    }
+    if(active && !manual && !executing){executing=true;execute();executing=false}
+    basic.pause(10)
+})
