@@ -1,0 +1,55 @@
+let busy = false
+let angle = 90
+function readRange(tx: DigitalPin, rx: DigitalPin): number {
+    let values: number[] = []
+    for (let i = 0; i < 3; i++) {
+        pins.digitalWritePin(tx, 0)
+        control.waitMicros(3)
+        pins.digitalWritePin(tx, 1)
+        control.waitMicros(10)
+        pins.digitalWritePin(tx, 0)
+        let cm = pins.pulseIn(rx, PulseValue.High, 25000) / 58
+        if (cm >= 2 && cm <= 65) values.push(cm)
+        basic.pause(70)
+    }
+    if (values.length < 2) return -1
+    if (values.length == 2) return Math.round((values[0] + values[1]) / 2)
+    let hi = Math.max(values[0], Math.max(values[1], values[2]))
+    let lo = Math.min(values[0], Math.min(values[1], values[2]))
+    return Math.round(values[0] + values[1] + values[2] - hi - lo)
+}
+function showRange(label: string, cm: number) {
+    basic.showString(label)
+    if (cm < 0) basic.showString("X")
+    else basic.showNumber(cm)
+    basic.clearScreen()
+    basic.pause(300)
+}
+pins.digitalWritePin(DigitalPin.P1, 0)
+pins.digitalWritePin(DigitalPin.P8, 0)
+pins.digitalWritePin(DigitalPin.P12, 0)
+pins.servoWritePin(AnalogPin.P13, 90)
+input.onButtonPressed(Button.A, function () {
+    if (busy) return
+    busy = true
+    basic.pause(250)
+    let front = readRange(DigitalPin.P1, DigitalPin.P2)
+    let left = readRange(DigitalPin.P8, DigitalPin.P16)
+    let rear = readRange(DigitalPin.P12, DigitalPin.P14)
+    showRange("F", front)
+    showRange("L", left)
+    showRange("B", rear)
+    busy = false
+})
+input.onButtonPressed(Button.B, function () {
+    if (busy) return
+    busy = true
+    if (angle == 90) angle = 150
+    else if (angle == 150) angle = 30
+    else angle = 90
+    pins.servoWritePin(AnalogPin.P13, angle)
+    basic.pause(500)
+    basic.showNumber(angle)
+    basic.clearScreen()
+    busy = false
+})
