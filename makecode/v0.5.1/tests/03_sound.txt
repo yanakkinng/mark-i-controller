@@ -1,0 +1,32 @@
+let soundIndex = 0
+let playing = false
+music.setBuiltInSpeakerEnabled(true)
+input.onButtonPressed(Button.A, function () {
+    if (playing) return
+    playing = true
+    soundIndex = soundIndex % 4 + 1
+    basic.showNumber(soundIndex)
+    if (soundIndex == 1) {
+        music.playTone(523, 160)
+        basic.pause(55)
+        music.playTone(659, 160)
+        basic.pause(55)
+        music.playTone(880, 350)
+    } else if (soundIndex == 2) {
+        for (let i = 0; i < 3; i++) {
+            music.playTone(740, 180)
+            basic.pause(120)
+        }
+    } else if (soundIndex == 3) {
+        music.playTone(880, 100)
+        basic.pause(80)
+        music.playTone(440, 400)
+        basic.pause(80)
+        music.playTone(880, 100)
+    } else {
+        music.playTone(220, 300)
+        basic.pause(160)
+        music.playTone(220, 300)
+    }
+    playing = false
+})
