@@ -1,0 +1,51 @@
+    step(f:number,l:number,b:number,d:number,r:number,dt:number){
+        if(this.mode=="STOP")return
+        this.steps++;if(this.steps>900){this.stop("STEP_LIMIT");return}
+        if(this.action==1){let pred=this.speed*dt,df=-999,db=-999
+            if(good(f)&&good(this.prevF))df=this.prevF-f
+            if(good(b)&&good(this.prevB))db=b-this.prevB
+            let vf=df>=-1.5&&Math.abs(df-pred)<Math.max(4,pred*0.65),vb=db>=-1.5&&Math.abs(db-pred)<Math.max(4,pred*0.65)
+            let dist=pred
+            if(vf&&vb&&Math.abs(df-db)<=3){dist=(df+db)/2;this.corrections++}
+            else if(vf&&!vb){dist=df;this.corrections++}else if(vb&&!vf){dist=db;this.corrections++}
+            if((vf!=vb||vf&&vb&&Math.abs(df-db)<=3)&&dt>0.2&&dist>3){this.speed=cap(this.speed*0.8+dist/dt*0.2,10,30)}
+            dist=Math.max(0,dist);this.x+=dist*Math.cos(this.yaw*C_PI);this.y+=dist*Math.sin(this.yaw*C_PI);this.travel+=dist
+            if(this.mode=="GAP")this.gap+=dist
+            if(this.mode=="SEEK")this.seek+=dist
+        }else if(this.action==2){this.yaw+=this.amount; if(this.mode=="AFTER_TURN"||this.mode=="SEEK")this.yaw=this.h}
+        this.obsYaw=this.yaw;this.action=0;this.prevF=f;this.prevB=b
+        if(good(f)&&f<5||good(l)&&l<4||good(b)&&b<4||good(d)&&d<12||good(r)&&r<13){this.stop("HARD_STOP");return}
+        if(this.mode=="START"){
+            if(!good(l)||Math.abs(l-C_TARGET)>7||!good(b)||b<12||b>30){this.stop("START_CORNER_REQUIRED");return}
+            this.anchorL=l;this.anchorB=b;this.anchorF=f;this.mode="FOLLOW"
+        }
+        if(this.mode=="AFTER_TURN"){
+            if(!good(l)||l>40){this.stop("TURN_WALL_MISSING");return}
+            this.mode="FOLLOW"
+            let fp=good(f)&&good(this.anchorF)?Math.abs(f-this.anchorF)<12:!good(f)&&!good(this.anchorF)
+            if(this.net==4&&Math.abs(angleDiff(this.h))<1&&this.travel>100&&Math.sqrt(this.x*this.x+this.y*this.y)<Math.max(25,Math.min(65,this.travel*0.10))&&Math.abs(l-this.anchorL)<9&&good(b)&&Math.abs(b-this.anchorB)<12&&fp){this.outline();this.stop("RETURN_CANDIDATE");return}
+        }
+        if(this.mode=="SEEK"){
+            if(good(l)&&l<=38){this.mode="FOLLOW"}
+            else if(this.seek>=40||good(f)&&f<=19){this.stop("REACQUIRE_FAILED");return}
+            else {this.move(5);return}
+        }
+        if(this.mode=="GAP"){
+            if(good(f)&&f<12){this.stop("GAP_BLOCKED");return}
+            if(good(l)&&l<this.wallL+12){this.mode="FOLLOW";this.gap=0}
+            else if(this.gap>=this.gapOffset){this.saveWall();this.mode="SEEK";this.seek=0;this.turn(90,true);return}
+            else {this.move(Math.min(5,this.gapOffset-this.gap));return}
+        }
+        if(this.wallL>=0&&(!good(l)||l>this.wallL+15)){
+            if(good(f)&&f<18){this.stop("AMBIGUOUS_CORNER");return}
+            this.mode="GAP";this.gap=0;this.gapOffset=22;this.move(5);return
+        }
+        if(!good(l)){this.stop("LEFT_WALL_LOST");return}
+        let a=this.wallAngle(l,d)
+        if(a!=999){this.yaw=this.h-a;this.obsYaw=this.yaw}
+        this.wallPoint(l);this.wallL=l
+        if(good(f)&&f<=19){this.saveWall();this.mode="AFTER_TURN";this.turn(-90,true);return}
+        if(a!=999&&this.alignCount<2){let fix=cap(a+cap((l-C_TARGET)*1.1,-9,9),-12,12);if(Math.abs(fix)>4){this.turn(fix,false);return}}
+        this.move(good(f)?cap(f-19,3,10):10)
+    }
+}
