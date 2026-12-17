@@ -1,0 +1,41 @@
+let mode = 0
+let labels = ["1", "2", "F", "L", "R"]
+function haltDrive() {
+    motor.motorStop(motor.Motors.M1)
+    motor.motorStop(motor.Motors.M2)
+}
+function pressed(): boolean {
+    return input.buttonIsPressed(Button.A) || input.buttonIsPressed(Button.B)
+}
+function released() {
+    while (pressed()) basic.pause(10)
+    basic.pause(100)
+}
+haltDrive()
+released()
+basic.showString(labels[mode])
+basic.forever(function () {
+    if (input.buttonIsPressed(Button.A)) {
+        released()
+        mode = (mode + 1) % 5
+        basic.showString(labels[mode])
+    } else if (input.buttonIsPressed(Button.B)) {
+        released()
+        let duration = 300
+        let power = 90
+        if (mode == 2) duration = 1000
+        if (mode >= 3) {
+            duration = 650
+            power = 80
+        }
+        if (!pressed()) {
+            let startTime = input.runningTime()
+            if (mode != 1) motor.MotorRun(motor.Motors.M1, mode == 3 ? motor.Dir.CCW : motor.Dir.CW, power)
+            if (mode != 0) motor.MotorRun(motor.Motors.M2, mode == 4 ? motor.Dir.CW : motor.Dir.CCW, power)
+            while (!pressed() && input.runningTime() - startTime < duration) basic.pause(5)
+        }
+        haltDrive()
+        released()
+    }
+    basic.pause(10)
+})
