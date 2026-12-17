@@ -1,0 +1,95 @@
+let bot = new Outline()
+let connected=false, active=false, manual=false, latched=false, executing=false
+let lastKeep=0, lastManual=0, started=0, elapsedMove=0
+let runId=0, pendingRun=0, seq=0, acked=0, obsCount=0, cornerCount=0
+let waitingSeq=0, ackReceived=false, waitingDone=false, doneReceived=false
+let notice="", tone=0, sounding=false, hello=false
+function motorDrive(l:number,r:number){
+    if(l==0)motor.motorStop(motor.Motors.M1);else motor.MotorRun(motor.Motors.M1,l>0?motor.Dir.CW:motor.Dir.CCW,Math.abs(l))
+    if(r==0)motor.motorStop(motor.Motors.M2);else motor.MotorRun(motor.Motors.M2,r>0?motor.Dir.CCW:motor.Dir.CW,Math.abs(r))
+}
+function alertTone(n:number){if(n>=3 || tone==0)tone=n}
+function playNotice(n:number){
+    if(n==1)music.playTone(660,120)
+    else if(n==2){music.playTone(880,90);basic.pause(80);music.playTone(880,90)}
+    else if(n==3){music.playTone(523,160);basic.pause(55);music.playTone(659,160);basic.pause(55);music.playTone(880,350)}
+    else if(n==4){for(let i=0;i<3;i++){music.playTone(740,180);basic.pause(120)}}
+    else if(n==5){music.playTone(880,100);basic.pause(80);music.playTone(440,400);basic.pause(80);music.playTone(880,100)}
+    else if(n==6){music.playTone(220,300);basic.pause(160);music.playTone(220,300)}
+}
+function abortRun(why:string,lock:boolean){
+    let wasActive=active||manual||pendingRun!=0
+    let quietManual=manual&&!active&&why=="USER"
+    active=false;manual=false;pendingRun=0;waitingSeq=0;waitingDone=false
+    motorDrive(0,0)
+    if(lock)latched=true
+    bot.stop(why)
+    if(wasActive&&!quietManual){notice="ERR,"+runId+","+why+","+acked;alertTone(why=="LINK"?4:why=="DATA"?5:6)}
+}
+function check():boolean{
+    if(!active)return false
+    if(!connected||input.runningTime()-lastKeep>KEEP_MS){abortRun("LINK",true);return false}
+    if(input.runningTime()-started>900000){abortRun("TIME_LIMIT",true);return false}
+    return true
+}
+function waitChecked(ms:number):boolean{
+    let end=input.runningTime()+ms
+    while(input.runningTime()<end){if(!check())return false;basic.pause(Math.max(0,Math.min(10,end-input.runningTime())))}
+    return check()
+}
+function sendLine(s:string,requireActive:boolean):boolean{
+    let line=s+"\n"
+    for(let i=0;i<line.length;i+=20){
+        if(!connected||requireActive&&!check())return false
+        bluetooth.uartWriteString(line.substr(i,20));basic.pause(10)
+    }
+    return connected&&(!requireActive||check())
+}
+function deliver(s:string):boolean{
+    waitingSeq=seq;ackReceived=false
+    if(!sendLine(s,true))return false
+    let deadline=input.runningTime()+ACK_MS
+    while(!ackReceived&&input.runningTime()<deadline){if(!waitChecked(10))return false}
+    if(!check())return false
+    if(!ackReceived){abortRun("DATA",true);return false}
+    acked=seq;waitingSeq=0;return true
+}
+function ping(t:DigitalPin,e:DigitalPin):number{
+    pins.digitalWritePin(t,0);control.waitMicros(3);pins.digitalWritePin(t,1);control.waitMicros(10);pins.digitalWritePin(t,0)
+    let us=pins.pulseIn(e,PulseValue.High,25000),cm=us/58
+    return us==0||cm<2||cm>65?-1:cm
+}
+function medianPing(trigPin: DigitalPin, echoPin: DigitalPin): number {
+    let samples: number[] = []
+    for (let i = 0; i < 3; i++) {
+        if (!check()) return -1
+        let value = ping(trigPin, echoPin)
+        if (value >= 0) samples.push(value)
+        if (!waitChecked(70)) return -1
+    }
+    if (samples.length < 2) return -1
+    if (samples.length == 2) {
+        return (samples[0] + samples[1]) / 2
+    }
+    return samples[0] + samples[1] + samples[2]
+        - Math.max(samples[0], Math.max(samples[1], samples[2]))
+        - Math.min(samples[0], Math.min(samples[1], samples[2]))
+}
+function pointServo(a:number):boolean{if(!check())return false;pins.servoWritePin(SERVO_PIN,SERVO_CENTER+SERVO_SIGN*a);return waitChecked(SERVO_WAIT)}
+function finish(why:string){
+    motorDrive(0,0)
+    for(let i=0;i<bot.cornersX.length;i++){
+        seq++;cornerCount++
+        if(!deliver("P,"+runId+","+seq+","+i+","+Math.round(bot.cornersX[i]*10)+","+Math.round(bot.cornersY[i]*10)))return
+    }
+    waitingDone=true;doneReceived=false
+    if(!sendLine("END,"+runId+","+why+","+seq+","+obsCount+","+cornerCount,true))return
+    let deadline=input.runningTime()+ACK_MS
+    while(!doneReceived&&input.runningTime()<deadline){if(!waitChecked(10))return}
+    if(!check())return
+    if(!doneReceived){abortRun("DATA",true);return}
+    active=false;waitingDone=false;latched=why!="RETURN_CANDIDATE"
+    motorDrive(0,0)
+    alertTone(why=="RETURN_CANDIDATE"?3:6)
+    sendLine("OK,"+runId+","+why,false)
+}
