@@ -1,0 +1,17 @@
+function execute(){
+    if(!check()||!pointServo(0))return
+    let f=medianPing(F_TRIG,F_ECHO),l=medianPing(L_TRIG,L_ECHO),b=medianPing(B_TRIG,B_ECHO)
+    if(!pointServo(60))return
+    let d=medianPing(F_TRIG,F_ECHO)
+    if(!pointServo(-60))return
+    let r=medianPing(F_TRIG,F_ECHO)
+    if(!pointServo(0)||!check())return
+    bot.step(f,l,b,d,r,elapsedMove);elapsedMove=0
+    if(bot.action==1&&!ALLOW_NO_FRONT_ECHO&&!good(f))bot.stop("FRONT_UNKNOWN")
+    seq++;obsCount++
+    if(!deliver("O,"+runId+","+seq+","+bot.steps+","+Math.round(bot.x*10)+","+Math.round(bot.y*10)+","+Math.round(bot.obsYaw)+","+Math.round(f*10)+","+Math.round(l*10)+","+Math.round(b*10)+","+Math.round(d*10)+","+Math.round(r*10)+","+bot.mode+","+Math.round(bot.speed*10)+","+bot.corrections))return
+    if(!check())return
+    if(bot.action==0){finish(bot.reason);return}
+    if(bot.action==1){let ms=Math.round(bot.amount*1000),t=input.runningTime();motorDrive(DRIVE_PWM,DRIVE_PWM);let ok=waitChecked(ms);motorDrive(0,0);if(ok)elapsedMove=(input.runningTime()-t)/1000}
+    else if(bot.action==2){let a=bot.amount,ms=Math.round(Math.abs(a)/90*(a>0?CAL_LEFT_MS:CAL_RIGHT_MS));motorDrive(a>0?-PIVOT_PWM:PIVOT_PWM,a>0?PIVOT_PWM:-PIVOT_PWM);waitChecked(ms);motorDrive(0,0)}
+}
